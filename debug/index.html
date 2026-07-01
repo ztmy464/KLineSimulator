@@ -1,24 +1,84 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>KLineChart debug</title>
+    <title>KLineSimulator</title>
     <link rel="stylesheet" href="./style.css">
   </head>
   <body>
     <div id="root">
       <div id="toolbar">
-        <div id="period-switcher" aria-label="周期切换">
+        <div class="toolbar-group">
+          <button id="start-simulation" type="button">Start Simulation</button>
+          <button id="stop-simulation" type="button">Stop</button>
+          <button id="open-settings" type="button">Simulation Settings</button>
+        </div>
+        <div id="period-switcher" aria-label="Timeframe">
+          <button data-period="5s" type="button">5s</button>
+          <button data-period="30s" type="button">30s</button>
           <button data-period="1m" type="button">1m</button>
           <button data-period="5m" type="button">5m</button>
-          <button data-period="15m" type="button">15m</button>
           <button data-period="1h" type="button">1h</button>
-          <button data-period="1d" type="button">1d</button>
+        </div>
+        <div id="status-strip">
+          <span id="simulation-state">Idle</span>
+          <span id="simulation-countdown">No pending start</span>
+          <span id="trade-progress">0 / 0 trades</span>
         </div>
       </div>
       <div id="chart"></div>
     </div>
+
+    <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <h2 id="settings-title">Simulation Settings</h2>
+          <button id="close-settings" class="icon-button" type="button" aria-label="Close settings">x</button>
+        </div>
+        <form id="settings-form">
+          <label>
+            Duration (minutes)
+            <input name="durationMinutes" type="number" min="1" step="1" value="5">
+          </label>
+          <label>
+            Base Price
+            <input name="basePrice" type="number" min="0" step="any" value="2680">
+          </label>
+          <label>
+            Base Size
+            <input name="baseSize" type="number" min="1" step="1" value="220">
+          </label>
+          <label>
+            Volatility
+            <input name="volatility" type="number" min="0.001" step="any" value="0.02">
+          </label>
+          <label>
+            Interval Mode
+            <select name="intervalMode">
+              <option value="fixed">Fixed</option>
+              <option value="random">Random</option>
+            </select>
+          </label>
+          <label data-mode="fixed">
+            Fixed Interval (ms)
+            <input name="fixedIntervalMs" type="number" min="100" step="100" value="1000">
+          </label>
+          <label data-mode="random" class="hidden">
+            Random Min Interval (ms)
+            <input name="randomMinIntervalMs" type="number" min="100" step="100" value="400">
+          </label>
+          <label data-mode="random" class="hidden">
+            Random Max Interval (ms)
+            <input name="randomMaxIntervalMs" type="number" min="100" step="100" value="1800">
+          </label>
+          <div class="modal-actions">
+            <button id="save-settings" type="submit">Apply</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <script type="module" src="./main.js"></script>
   </body>
 </html>

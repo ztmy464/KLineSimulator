@@ -1,103 +1,87 @@
-<div align="center">
-  <a href="https://klinecharts.com">
-    <img src="https://klinecharts.com/images/logo.svg?hash=89987fs7789" height="100"/>
-  </a>
-</div>
-<h1 align="center">KLineChart</h1>
+# KLineSimulator
 
-<div align="center">
-English | <a href="https://github.com/liihuu/KLineChart/blob/main/README.zh-CN.md">简体中文</a>
-</div>
-<br/>
+KLineSimulator is a standalone K-line demo project focused on three things:
 
-<p align="center">💹📈 Lightweight k-line chart built with html5 canvas.</p>
-<div align="center">
+- simulated trade generation
+- trade-to-OHLCV aggregation
+- realtime chart playback and timeframe switching
 
-[![GitHub Workflow Status (with branch)](https://img.shields.io/github/actions/workflow/status/liihuu/KLineChart/build.yml?logo=github)](https://github.com/liihuu/KLineChart/actions/workflows/build.yml)
-[![Version](https://badgen.net/npm/v/klinecharts)](https://www.npmjs.com/package/klinecharts)
-[![Size](https://badgen.net/bundlephobia/minzip/klinecharts@latest)](https://bundlephobia.com/result?p=klinecharts@latest)
-[![npms.io (maintenance)](https://img.shields.io/npms-io/quality-score/klinecharts)](https://www.npmjs.com/package/klinecharts)
-[![Typescript](https://badgen.net/npm/types/klinecharts)](types/index.d.ts)
-[![LICENSE](https://badgen.net/github/license/liihuu/KLineChart)](LICENSE)
-[![Docs](https://badgen.net/badge/docs%20by/vitepress/bd34fe)](https://vitepress.dev/)
-</div>
+It is used to verify how a stream of trades becomes candles across `5s / 30s / 1m / 5m / 1h`, and how those candles are rendered with volume below the main chart.
 
-<div align="center">
+## What It Does
 
-[![Issues](https://img.shields.io/static/v1?color=1f2328&logo=github&logoColor=fff&label&message=Github%20Issues)](https://github.com/liihuu/KLineChart/issues)
-[![Discussions](https://img.shields.io/static/v1?color=1f2328&logo=github&logoColor=fff&label&message=Github%20Discussions)](https://github.com/liihuu/KLineChart/discussions)
-[![Telegram](https://img.shields.io/static/v1?color=1296DB&logo=telegram&logoColor=fff&label&message=Telegram)](https://t.me/klinecharts)
-[![Wechat](https://img.shields.io/static/v1?color=1EBE1F&logo=wechat&logoColor=fff&label&message=Wechat)](https://klinecharts.com/en-US/guide/feedback.html)
-<!-- [![Discord](https://img.shields.io/static/v1?color=738BD8&logo=discord&logoColor=fff&label&message=Discord)](https://discord.gg/7YjHYgvvvZ) -->
-<!-- [![Twitter](https://img.shields.io/static/v1?color=1D9BF0&logo=twitter&logoColor=fff&label&message=Twitter)](https://twitter.com/klinecharts) -->
+The simulator includes:
 
+- a trade generator that creates mock `trades.json`
+- a replay service that emits trades according to their own `timestamp`
+- a small candle aggregator inspired by `Flippo24/candles` style API naming
+- a chart demo built on `KLineChart`
 
-</div>
+Current candle rules:
 
-<img style="margin-bottom:6px" src="https://cdn.nlark.com/yuque/0/2023/png/8403091/1684399506365-assets/web-upload/044fe897-168c-4fbb-a485-87a8ef61c04a.png" />
+- if a timeframe bucket has no trades, no candle is created
+- the first candle with trades opens from the initial price
+- every later candle with trades opens from the previous candle close
+- `high / low / close / volume` are updated from trades inside the bucket
 
+## Project Structure
 
-## ✨ Features
-- 📦 **Out of the box:** Simple and fast integration, basically zero cost to get started.
-- 🚀 **Lightweight and smooth:** Zero dependencies, only 40k under gzip compression.
-- 💪 **Powerful functions:** Built-in multiple indicators and line drawing models.
-- 🎨 **Highly scalable:** With rich style configuration and API, the function can be extended as you like.
-- 📱 **Mobile:** Support mobile, one chart, handle multiple terminals.
-- 🛡 **Typescript development:** Provide complete type definition files.
+```txt
+debug/
+  index.html                demo page
+  main.js                   chart bootstrap and controls
+  style.css                 demo styles
+  k线图流程说明.md           short Chinese flow notes
+  shared/
+    timeframes.js           shared timeframe config
+  server/
+    server.js               HTTP + SSE demo API
+    TradeGenerator.js       mock trade generation
+    TradeReplayer.js        timestamp-based replay
+    CandleCollection.js     OHLCV aggregation
+  data/
+    trades.json             generated mock trades
+```
 
+## Run
 
-## 📦 Install
-### Using npm
+Install dependencies:
+
 ```bash
-npm install klinecharts --save
+pnpm install
 ```
 
-### Using yarn
+Start the chart page:
+
 ```bash
-yarn add klinecharts
+pnpm debug
 ```
 
-### CDNs
-#### [unpkg](https://unpkg.com)
-```html
-<script type="text/javascript" src="https://unpkg.com/klinecharts/dist/klinecharts.min.js"></script>
-```
+Start the demo API:
 
-#### [jsDelivr](https://cdn.jsdelivr.net)
-```html
-<script type="text/javascript" src="https://cdn.jsdelivr.net/npm/klinecharts/dist/klinecharts.min.js"></script>
-```
-
-## 📄 Docs
-### Online
-[https://www.klinecharts.com](https://www.klinecharts.com)
-
-### Locale
-Execute command in root directory. [Node.js](https://nodejs.org) is required.
 ```bash
-# Install the dependencies
-npm install
-
-# Start document service
-npm run docs:dev
+pnpm demo:api
 ```
-After successful startup, open in the browser http://localhost:8888 .
 
-## 🛠️ Build
-Execute command in root directory. [Node.js](https://nodejs.org) is required.
-```bash
-# Install the dependencies
-npm install
+Default local addresses:
 
-# Build files
-npm run build
+- chart page: `http://127.0.0.1:3007/`
+- demo API: `http://127.0.0.1:8788/`
+
+## Data Flow
+
+```txt
+Start Simulation
+-> generate mock trades
+-> delay 3s
+-> replay each trade by trade.timestamp
+-> aggregate into OHLCV candles
+-> push candle updates by SSE
+-> chart fetches history and updates in realtime
 ```
-The generated files are in the dist folder.
 
-## 🔗 Links
-+ [KLineChart Preview](https://preview.klinecharts.com): A more complete example.
-+ [KLineChart Pro](https://pro.klinecharts.com): Financial chart built out of the box based on KLineChart.
-+ [openctp](https://github.com/openctp/openctp): Trading simulation environment for the Chinese market.
+## Notes
 
-## ©️ License
-KLineChart is available under the Apache License V2.
+- This project is for simulation and visualization, not production market data.
+- The aggregation logic uses `trade.timestamp`, not local receive time.
+- The chart supports fast testing of different replay intervals and timeframe windows.

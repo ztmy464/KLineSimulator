@@ -1,7 +1,7 @@
 {
-  "name": "klinecharts",
+  "name": "kline-simulator",
   "version": "10.0.0-beta3",
-  "description": "Lightweight k-line chart built with html5 canvas",
+  "description": "Trade replay and OHLCV aggregation simulator for K-line chart demos",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.esm.js",
@@ -65,7 +65,8 @@
     "docs:build": "pnpm build-umd:prod && pnpm -F=docs build",
     "docs:preview": "pnpm -F=docs preview",
     "docs:deploy": "pnpm docs:build && gh-pages -d website",
-    "debug": "vite --host 0.0.0.0 debug"
+    "debug": "vite --host 0.0.0.0 debug",
+    "demo:api": "node debug/server/server.js"
   },
   "packageManager": "pnpm@10.4.1",
   "devDependencies": {

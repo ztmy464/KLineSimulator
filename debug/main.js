@@ -1,220 +1,288 @@
 import { dispose, init } from '../src/index.ts'
+import { TIMEFRAME_ITEMS, periodToTimeframeKey, getTimeframe } from './shared/timeframes.js'
 
-const MINUTE = 60 * 1000
-const LOAD_BAR_COUNT = 100
-const PERIODS = [
-  { key: '1m', label: '1m', period: { span: 1, type: 'minute' } },
-  { key: '5m', label: '5m', period: { span: 5, type: 'minute' } },
-  { key: '15m', label: '15m', period: { span: 15, type: 'minute' } },
-  { key: '1h', label: '1h', period: { span: 1, type: 'hour' } },
-  { key: '1d', label: '1d', period: { span: 1, type: 'day' } }
-]
+const API_BASE_URL = 'http://127.0.0.1:8788'
+const PRODUCT = 'DEMO-USDC'
+
+const chartDom = document.getElementById('chart')
+const startButton = document.getElementById('start-simulation')
+const stopButton = document.getElementById('stop-simulation')
+const openSettingsButton = document.getElementById('open-settings')
+const closeSettingsButton = document.getElementById('close-settings')
+const simulationStateEl = document.getElementById('simulation-state')
+const simulationCountdownEl = document.getElementById('simulation-countdown')
+const tradeProgressEl = document.getElementById('trade-progress')
+const settingsModal = document.getElementById('settings-modal')
+const settingsForm = document.getElementById('settings-form')
 
 let chart = null
-const streamTimer = null
-let activePeriodKey = PERIODS[0].key
+let activeTimeframeKey = '1m'
+let statusTimer = null
+let latestStatus = null
 
-function getActivePeriodConfig () {
-  return PERIODS.find(({ key }) => key === activePeriodKey) ?? PERIODS[0]
+const settings = {
+  durationMinutes: 5,
+  basePrice: 2680,
+  baseSize: 220,
+  volatility: 0.02,
+  intervalMode: 'fixed',
+  fixedIntervalMs: 1000,
+  randomMinIntervalMs: 400,
+  randomMaxIntervalMs: 1800
 }
 
-function getPeriodDuration (period) {
-  switch (period.type) {
-    case 'second': return period.span * 1000
-    case 'minute': return period.span * MINUTE
-    case 'hour': return period.span * 60 * MINUTE
-    case 'day': return period.span * 24 * 60 * MINUTE
-    case 'week': return period.span * 7 * 24 * 60 * MINUTE
-    case 'month': return period.span * 30 * 24 * 60 * MINUTE
-    case 'year': return period.span * 365 * 24 * 60 * MINUTE
-    default: return MINUTE
+function createDataLoader () {
+  let eventSource = null
+
+  return {
+    getBars: async ({ period, callback }) => {
+      const timeframe = periodToTimeframeKey(period)
+      const response = await fetch(`${API_BASE_URL}/api/candles?product=${PRODUCT}&timeframe=${timeframe}`)
+      const candles = await response.json()
+      callback(candles, { forward: false, backward: false })
+    },
+    subscribeBar: ({ period, callback }) => {
+      const timeframe = periodToTimeframeKey(period)
+      if (eventSource !== null) {
+        eventSource.close()
+      }
+      eventSource = new EventSource(`${API_BASE_URL}/api/events?product=${PRODUCT}&timeframe=${timeframe}`)
+      eventSource.onmessage = event => {
+        const message = JSON.parse(event.data)
+        if (message.type === 'candle' && message.timeframe === timeframe) {
+          callback(message.candle)
+        }
+      }
+    },
+    unsubscribeBar: () => {
+      if (eventSource !== null) {
+        eventSource.close()
+        eventSource = null
+      }
+    }
   }
 }
 
 function setActivePeriodButton () {
   document.querySelectorAll('#period-switcher button').forEach(button => {
-    button.classList.toggle('active', button.dataset.period === activePeriodKey)
+    button.classList.toggle('active', button.dataset.period === activeTimeframeKey)
   })
 }
 
-function clamp (value, min, max) {
-  return Math.min(Math.max(value, min), max)
-}
-
-function randomBetween (min, max) {
-  return min + Math.random() * (max - min)
-}
-
-function randomNormal () {
-  let u = 0
-  let v = 0
-  while (u === 0) u = Math.random()
-  while (v === 0) v = Math.random()
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v)
-}
-
-function roundPrice (price) {
-  return Number(price.toFixed(2))
-}
-
-function createMarketState (period) {
-  const periodFactor = period.type === 'day'
-    ? 3.2
-    : period.type === 'hour'
-      ? 1.7
-      : Math.sqrt(Math.max(period.span, 1))
-
-  return {
-    volatility: 0.0035 * periodFactor,
-    trend: randomBetween(-0.00035, 0.00035) * periodFactor
-  }
-}
-
-function createNextBar (open, timestamp, state) {
-  state.trend = clamp(state.trend * 0.96 + randomNormal() * state.volatility * 0.035, -0.004, 0.004)
-  state.volatility = clamp(state.volatility * 0.92 + Math.abs(randomNormal()) * 0.00065, 0.0018, 0.032)
-
-  const shock = randomNormal() * state.volatility
-  const jump = Math.random() < 0.035 ? randomNormal() * state.volatility * 3.2 : 0
-  const close = Math.max(1, open * (1 + state.trend + shock + jump))
-  const bodyHigh = Math.max(open, close)
-  const bodyLow = Math.min(open, close)
-  const wickRatio = state.volatility * randomBetween(0.35, 2.6)
-  const high = bodyHigh * (1 + wickRatio * randomBetween(0.15, 1.1))
-  const low = Math.max(1, bodyLow * (1 - wickRatio * randomBetween(0.15, 1.1)))
-  const rangeRatio = (high - low) / open
-  const volumeBase = 450 + open * 0.18
-  const volumeSpike = Math.random() < 0.055 ? randomBetween(1.8, 4.8) : 1
-  const volume = Math.round(volumeBase * (1 + rangeRatio * 90) * randomBetween(0.55, 1.45) * volumeSpike)
-
-  return {
-    timestamp,
-    open: roundPrice(open),
-    high: roundPrice(high),
-    low: roundPrice(low),
-    close: roundPrice(close),
-    volume
-  }
-}
-
-function createPreviousBar (nextOpen, timestamp, state) {
-  const drift = state.trend + randomNormal() * state.volatility
-  const open = Math.max(1, nextOpen / (1 + drift))
-  const bar = createNextBar(open, timestamp, state)
-  bar.close = roundPrice(nextOpen)
-  bar.high = roundPrice(Math.max(bar.high, bar.open, bar.close))
-  bar.low = roundPrice(Math.min(bar.low, bar.open, bar.close))
-  return bar
-}
-
-function createForwardDataList (basePrice, timestamp, period, count = LOAD_BAR_COUNT) {
-  const duration = getPeriodDuration(period)
-  const dataList = []
-  const state = createMarketState(period)
-  let nextOpen = basePrice
-  for (let i = 1; i <= count; i++) {
-    const bar = createPreviousBar(nextOpen, timestamp - i * duration, state)
-    dataList.unshift(bar)
-    nextOpen = bar.open
-  }
-  return dataList
-}
-
-function createBackDataList (basePrice, timestamp, period, count = LOAD_BAR_COUNT) {
-  const duration = getPeriodDuration(period)
-  const dataList = []
-  const state = createMarketState(period)
-  let open = basePrice
-
-  for (let i = 1; i <= count; i++) {
-    const bar = createNextBar(open, timestamp + i * duration, state)
-    dataList.push(bar)
-    open = bar.close
-  }
-  return dataList
-}
-
-function createDataLoader () {
-  return {
-    getBars: ({ type, timestamp, period, callback }) => {
-      let dataList = []
-      switch (type) {
-        case 'init': {
-          const duration = getPeriodDuration(period)
-          dataList = createBackDataList(2680, (timestamp ?? Date.now()) - LOAD_BAR_COUNT * duration, period)
-          break
-        }
-        case 'forward': {
-          const historyDataList = chart.getDataList()
-          const firstData = historyDataList[0]
-          dataList = createForwardDataList(firstData.open, timestamp, period)
-          break
-        }
-        case 'backward': {
-          const historyDataList = chart.getDataList()
-          const lastData = historyDataList[historyDataList.length - 1]
-          dataList = createBackDataList(lastData.close, timestamp, period)
-          break
-        }
-      }
-      // callback(dataList, { forward: true, backward: true })
-      setTimeout(() => {
-        callback(dataList, { forward: false, backward: false })
-      }, 1000)
-    },
-    subscribeBar: ({ period, callback }) => {
-    },
-    unsubscribeBar: () => {
-    }
-  }
-}
-
-function switchPeriod (periodKey) {
-  const config = PERIODS.find(({ key }) => key === periodKey)
-  if (chart === null || config === undefined || activePeriodKey === periodKey) {
-    return
-  }
-  activePeriodKey = periodKey
-  setActivePeriodButton()
-  chart.setPeriod(config.period)
-}
-
 function mountChart () {
-  const chartDom = document.getElementById('chart')
-  if (chartDom === null) {
-    return
-  }
+  if (chartDom === null) return
   dispose(chartDom)
   chart = init(chartDom, {
     layout: {
       basicParams: {
-        // yAxisPosition: 'left',
-        // paneHeight: 200
+        paneMinHeight: 120,
+        yAxisPosition: 'right'
       },
-      panes: [{ type: 'candle' }, { type: 'indicator', content: ['MA'] }]
+      panes: [
+        {
+          type: 'candle',
+          content: ['MA'],
+          options: { order: Number.MIN_SAFE_INTEGER }
+        },
+        {
+          type: 'indicator',
+          content: ['VOL'],
+          options: { order: 10 }
+        },
+        { type: 'xAxis', options: { order: 9 } }
+      ]
     }
   })
-  chart.setSymbol({ ticker: 'DEBUG', pricePrecision: 2, volumePrecision: 0 })
-  chart.setPeriod(getActivePeriodConfig().period)
+
+  chart.setSymbol({ ticker: PRODUCT, pricePrecision: 2, volumePrecision: 2 })
+  chart.setStyles({
+    grid: {
+      horizontal: {
+        color: 'rgba(255, 255, 255, 0.10)'
+      },
+      vertical: {
+        color: 'rgba(255, 255, 255, 0.08)'
+      }
+    },
+    candle: {
+      tooltip: {
+        title: {
+          show: false
+        }
+      }
+    },
+    indicator: {
+      tooltip: {
+        showRule: 'none'
+      }
+    }
+  })
   chart.setDataLoader(createDataLoader())
-  chart.createIndicator('EMA', { isStack: true, pane: { id: 'candle_pane' } })
-  chart.createIndicator('SAR', { isStack: true, pane: { id: 'candle_pane' } })
-  // chart.overrideYAxis({ id: 'new1', position: 'left' })
-  // chart.createOverlay('brush')
+  chart.setPeriod(getTimeframe(activeTimeframeKey).period)
+}
+
+function switchPeriod (periodKey) {
+  if (chart === null || activeTimeframeKey === periodKey) return
+  activeTimeframeKey = periodKey
+  setActivePeriodButton()
+  chart.setPeriod(getTimeframe(periodKey).period)
+}
+
+function openSettingsModal () {
+  document.body.classList.add('modal-open')
+  settingsModal.classList.remove('hidden')
+}
+
+function closeSettingsModal () {
+  document.body.classList.remove('modal-open')
+  settingsModal.classList.add('hidden')
+}
+
+function syncSettingsForm () {
+  settingsForm.elements.durationMinutes.value = settings.durationMinutes
+  settingsForm.elements.basePrice.value = settings.basePrice
+  settingsForm.elements.baseSize.value = settings.baseSize
+  settingsForm.elements.volatility.value = settings.volatility
+  settingsForm.elements.intervalMode.value = settings.intervalMode
+  settingsForm.elements.fixedIntervalMs.value = settings.fixedIntervalMs
+  settingsForm.elements.randomMinIntervalMs.value = settings.randomMinIntervalMs
+  settingsForm.elements.randomMaxIntervalMs.value = settings.randomMaxIntervalMs
+  updateIntervalModeVisibility(settings.intervalMode)
+}
+
+function updateIntervalModeVisibility (mode) {
+  document.querySelectorAll('[data-mode="fixed"]').forEach(node => {
+    node.classList.toggle('hidden', mode !== 'fixed')
+  })
+  document.querySelectorAll('[data-mode="random"]').forEach(node => {
+    node.classList.toggle('hidden', mode !== 'random')
+  })
+}
+
+function getCountdownText (status) {
+  if (status?.running !== true || status.startTime === null) {
+    return 'No pending start'
+  }
+  const diff = status.startTime - Date.now()
+  if (diff <= 0) {
+    return 'Replay in progress'
+  }
+  return `Starts in ${(diff / 1000).toFixed(1)}s`
+}
+
+function renderStatus (status) {
+  latestStatus = status
+  simulationStateEl.textContent = status.running ? 'Running' : 'Idle'
+  simulationCountdownEl.textContent = getCountdownText(status)
+  tradeProgressEl.textContent = `${status.emittedTrades} / ${status.tradeCount} trades`
+}
+
+async function fetchStatus () {
+  const response = await fetch(`${API_BASE_URL}/api/simulation/status`)
+  const status = await response.json()
+  renderStatus(status)
+}
+
+async function startSimulation () {
+  const payload = {
+    durationMs: Number(settings.durationMinutes) * 60 * 1000,
+    basePrice: Number(settings.basePrice),
+    baseSize: Number(settings.baseSize),
+    volatility: Number(settings.volatility),
+    intervalMode: settings.intervalMode,
+    fixedIntervalMs: Number(settings.fixedIntervalMs),
+    randomMinIntervalMs: Number(settings.randomMinIntervalMs),
+    randomMaxIntervalMs: Number(settings.randomMaxIntervalMs)
+  }
+
+  const response = await fetch(`${API_BASE_URL}/api/simulation/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+  const result = await response.json()
+  renderStatus(result.status)
+  chart?.resetData()
+}
+
+async function stopSimulation () {
+  const response = await fetch(`${API_BASE_URL}/api/simulation/stop`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' }
+  })
+  const result = await response.json()
+  renderStatus(result.status)
 }
 
 function bindToolbar () {
-  document.querySelectorAll('#period-switcher button').forEach(periodButton => {
-    periodButton.addEventListener('click', () => {
-      switchPeriod(periodButton.dataset.period)
+  document.querySelectorAll('#period-switcher button').forEach(button => {
+    button.addEventListener('click', () => {
+      switchPeriod(button.dataset.period)
     })
   })
+
+  startButton.addEventListener('click', () => {
+    startSimulation().catch(error => {
+      console.error('Failed to start simulation', error)
+    })
+  })
+
+  stopButton.addEventListener('click', () => {
+    stopSimulation().catch(error => {
+      console.error('Failed to stop simulation', error)
+    })
+  })
+
+  openSettingsButton.addEventListener('click', openSettingsModal)
+  closeSettingsButton.addEventListener('click', closeSettingsModal)
+  settingsModal.addEventListener('click', event => {
+    if (event.target === settingsModal) {
+      closeSettingsModal()
+    }
+  })
+
+  settingsForm.elements.intervalMode.addEventListener('change', event => {
+    updateIntervalModeVisibility(event.target.value)
+  })
+
+  settingsForm.addEventListener('submit', event => {
+    event.preventDefault()
+    settings.durationMinutes = Number(settingsForm.elements.durationMinutes.value)
+    settings.basePrice = Number(settingsForm.elements.basePrice.value)
+    settings.baseSize = Number(settingsForm.elements.baseSize.value)
+    settings.volatility = Number(settingsForm.elements.volatility.value)
+    settings.intervalMode = settingsForm.elements.intervalMode.value
+    settings.fixedIntervalMs = Number(settingsForm.elements.fixedIntervalMs.value)
+    settings.randomMinIntervalMs = Number(settingsForm.elements.randomMinIntervalMs.value)
+    settings.randomMaxIntervalMs = Number(settingsForm.elements.randomMaxIntervalMs.value)
+    closeSettingsModal()
+  })
+
   setActivePeriodButton()
+  syncSettingsForm()
+}
+
+function startStatusPolling () {
+  if (statusTimer !== null) {
+    window.clearInterval(statusTimer)
+  }
+  fetchStatus().catch(error => {
+    console.error('Failed to fetch simulation status', error)
+  })
+  statusTimer = window.setInterval(() => {
+    fetchStatus().catch(error => {
+      console.error('Failed to fetch simulation status', error)
+    })
+    if (latestStatus !== null) {
+      simulationCountdownEl.textContent = getCountdownText(latestStatus)
+    }
+  }, 1000)
 }
 
 window.addEventListener('beforeunload', () => {
-  window.clearInterval(streamTimer)
-  const chartDom = document.getElementById('chart')
+  if (statusTimer !== null) {
+    window.clearInterval(statusTimer)
+  }
   if (chartDom !== null) {
     dispose(chartDom)
   }
@@ -222,3 +290,4 @@ window.addEventListener('beforeunload', () => {
 
 bindToolbar()
 mountChart()
+startStatusPolling()
